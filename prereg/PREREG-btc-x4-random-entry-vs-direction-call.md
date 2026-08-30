@@ -1,0 +1,180 @@
+# PREREG — RANDOM-ENTRY NULL vs DIRECTION CALL, BTC ×4, BOTH SIDES
+
+STATUS: DRAFT — NOT SIGNED. No measurement may run until every OPERATOR-SIGN field
+is filled and this file is committed. Outcomes non-revisable after first run.
+One-ruling-one-commit: signing this file is one commit; results are a separate commit.
+
+---
+
+## 0. CLAIM UNDER TEST
+
+Thesis (as stated by operator): "random entry beats the direction call ×4."
+
+Rendered claim: the realized coin outcome of the desk's direction calls at ×4
+leverage does not exceed the outcome distribution of cost-matched,
+duration-matched random entries on the same instrument, both sides.
+
+SCOPE STATEMENT (mandatory, verbatim in report): this test measures ENTRY
+selection conditional on a shared exit rule. It does not measure the exit rule,
+the combined system, or sizing. A DEAD verdict here is a claim about entries only.
+
+---
+
+## 1. DIMENSIONS (identifier-dimension gate — all fields required)
+
+| Dimension    | Value                                   | Source            |
+|--------------|-----------------------------------------|-------------------|
+| Asset        | BTC                                     | fixed             |
+| Venue        | OPERATOR-SIGN: __________ (Binance / BingX / MEXC) | operator |
+| Product      | OPERATOR-SIGN: __________ (perp / spot-margin)     | operator |
+| Side         | BOTH (null draws long/short; see §3.2)  | fixed by operator |
+| Leverage     | ×4 notional                             | fixed by operator |
+| Denomination | coins vs inception baseline (NOT USD)   | desk law          |
+| Candle res   | 1H minimum for path simulation          | fixed             |
+| Window       | OPERATOR-SIGN: start ________ end ________ | operator       |
+| Fee schedule | actual venue taker+maker for signed venue/product, with venue+product in the identifier (fault class: TAKER-without-venue) | data |
+| Funding      | historical realized funding series, per-venue, per-product; NEVER flat assumption | data |
+
+HARD GATE: harness must refuse to run if any dimension field is empty.
+A check that cannot fail is decorative — implement as assertion, not comment.
+
+---
+
+## 2. INPUTS
+
+### 2.1 Direction-call ledger
+- Source: OPERATOR-SIGN: __________ (file/path of realized direction calls)
+- Required columns per call: entry_ts, exit_ts, side, entry_px, exit_px,
+  realized fees, realized funding, coin result.
+- Missing column ≠ zero. Absence-of-read gate: any absent field renders the
+  row UNMEASURED and excludes it with a logged count. Never impute 0.
+- N_calls computed from ledger, reported in output header.
+
+### 2.2 Market data
+- OHLC candles, 1H or finer, signed venue/product, full window.
+- Funding rate series, same venue/product, full window.
+- Provenance check at load: verify timestamps monotonic, no gaps > 2 candles
+  without a logged GAP record. Verify the property, not the coordinate.
+
+---
+
+## 3. NULL CONSTRUCTION (match everything except the signal)
+
+### 3.1 Duration matching
+- Extract empirical duration distribution D from the direction-call ledger
+  (exit_ts − entry_ts per call).
+- Each random trade draws its holding duration from D (sample with replacement).
+- If N_calls < 5, durations are too few to form D: fall back to
+  OPERATOR-SIGN fixed-duration rule: __________ (e.g. "match each call's
+  duration exactly, paired") — operator must choose, harness refuses default.
+
+### 3.2 Side assignment (BOTH-side rule)
+- Each random trade draws side ∈ {long, short} with p = 0.5, independent.
+- Report additionally the long-only and short-only sub-distributions as
+  diagnostics (not verdict-bearing; verdict uses the both-side null).
+- Rationale: the direction call claims to pick side; a coin-flip side IS the
+  null for a side-picking signal.
+
+### 3.3 Entry timestamps — block bootstrap
+- Draw entry timestamps via block bootstrap over the window.
+- Block length: OPERATOR-SIGN: ________ candles (propose 168 = 1 week at 1H;
+  operator confirms or replaces).
+- No uniform i.i.d. sampling. Naive bootstrap is inadmissible per desk law.
+
+### 3.4 Trade count per path
+- Each null path contains exactly N_calls trades (same count as ledger).
+- Trades within a path may not overlap in time; redraw on collision, log
+  redraw count.
+
+### 3.5 Costs
+- Every null trade pays: entry fee + exit fee (signed schedule) + funding
+  accrued from the historical series over its actual holding interval at
+  ×4 notional.
+- Fees/funding computed on notional = 4 × allocated stack fraction.
+- Stack fraction per trade: OPERATOR-SIGN: ________ (propose: match the
+  direction calls' realized sizing; if sizes varied, sample from realized
+  size distribution).
+
+---
+
+## 4. PATH SIMULATION (no endpoint arithmetic)
+
+- Walk candles from entry to scheduled exit.
+- Liquidation check every candle: at ×4 isolated, adverse excursion of
+  ~25% minus maintenance margin buffer triggers liquidation.
+  - Maintenance margin: use signed venue's actual tier for the notional.
+  - Intra-candle: test against candle HIGH (short) / LOW (long) — worst case.
+  - Liquidated path books the loss including liquidation fee; trade ends there.
+- Liquidated trades are NOT resampled and NOT dropped. Dropping resurrects
+  dead paths and overstates the null (named failure mode; assert against it:
+  output must report liquidation count per path, and the count must be
+  consumed by the report — no dead producer).
+
+---
+
+## 5. MEASUREMENT
+
+- N_paths = 10,000 null paths.
+- Per path: total coin outcome (net of all costs) across its N_calls trades.
+- Statistic: percentile P of the direction-call ledger's realized total coin
+  outcome within the null distribution.
+- Rolling windows: repeat the entire procedure over rolling sub-windows,
+  length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________.
+  Report distribution of P across sub-windows. Single-window P alone is
+  structurally inadmissible.
+- Effective sample size: report N_calls and the bootstrap CI of P
+  (percentile-of-percentile CI from re-drawn null batches). If the 90% CI of
+  P spans more than 40 percentile points, verdict is capped at GRAY
+  regardless of point estimate. This cap is mechanical, not judgment.
+
+---
+
+## 6. VERDICT MAP (freeze before first run)
+
+Three-valued. Never collapse to binary.
+
+| Condition (on P, aggregate window)              | Verdict |
+|--------------------------------------------------|---------|
+| P ≥ OPERATOR-SIGN: ____ (propose 60)             | CLEARS — call adds coins over noise |
+| OPERATOR-SIGN: ____ < P < ____ (propose 40–60)   | GRAY    |
+| P ≤ OPERATOR-SIGN: ____ (propose 40)             | DEAD — thesis supported: random ≥ call |
+| CI width > 40 pts (any P)                        | GRAY (forced) |
+| Rolling-window P distribution straddles both cut lines | GRAY (forced) |
+
+- GRAY is a reportable terminal outcome, not a failure.
+- DEAD verdict text must include the scope statement from §0 verbatim.
+- No safeguard, caveat, or re-run may be added after results exist
+  (terminal conclusions recruiting safeguards — named fault class).
+
+---
+
+## 7. OUTPUT CONTRACT
+
+Report must contain, in order:
+1. Header: all §1 dimensions, N_calls, prereg commit hash.
+2. UNMEASURED ledger rows count + reasons.
+3. Null distribution summary (aggregate + rolling), liquidation counts.
+4. P with CI. Long-only / short-only diagnostic sub-distributions.
+5. Verdict from §6 map, mechanical, with triggered condition named.
+6. Scope statement (§0).
+7. GAP records and redraw counts.
+
+Every asserted artifact in the report must be verified to exist at write time
+(briefing-surface fault class). Validation at the point each field is read.
+
+---
+
+## 8. OPERATOR-SIGN CHECKLIST (blocks execution)
+
+- [ ] Venue
+- [ ] Product
+- [ ] Window (start, end)
+- [ ] Direction-call ledger path
+- [ ] Fallback duration rule (if N_calls < 5)
+- [ ] Block length
+- [ ] Stack fraction rule
+- [ ] Rolling window length + step
+- [ ] Verdict cut lines (three values)
+- [ ] Signature line: signed by Aleksandr, date, commit hash
+
+SOVEREIGN may fill nothing on this checklist. Scaffold only.
