@@ -1,0 +1,126 @@
+# Harness — random-entry null vs direction call (BTC ×4, both sides)
+
+Implements the procedure in
+[`prereg/PREREG-btc-x4-random-entry-vs-direction-call.md`](../prereg/PREREG-btc-x4-random-entry-vs-direction-call.md).
+
+**Nothing here has been run against real data, and it cannot be: the prereg is
+unsigned.** Every OPERATOR-SIGN field is still blank, and the gate refuses.
+
+```
+$ python3 harness/run.py --check
+STATUS: UNSIGNED — 22 blocking field(s); measurement refused
+```
+
+Pure standard library — no numpy, no pandas, no network.
+
+## Layout
+
+| File | §  | What it enforces |
+|------|----|------------------|
+| `prereg_gate.py` | §1, §6, §8 | Parses the signed prereg. Refuses on any unfilled field, on an unchecked checklist item, on a missing signature line, on contradictory cut lines, and on an uncommitted ruling. A hint like `(propose 168 …)` is stripped before parsing, so a proposal can never be read as a signature. |
+| `inputs.py` | §2 | Absence-of-read gates. A blank ledger field makes its row UNMEASURED (never 0); an absent column unmeasures every row. Candles must be monotonic, 1H or finer, and cover the window; gaps > 2 candles become GAP records. An absent funding series is a refusal, not a flat assumption; a constant series is flagged. The fee schedule's identifier must carry venue+product (fault class TAKER-without-venue). |
+| `null_model.py` | §3 | Durations from empirical D (or the signed fallback when N_calls < 5), sides at p = 0.5, entries by block bootstrap over the signed block length, N_calls non-overlapping trades per path, redraws counted. |
+| `path_sim.py` | §4 | Candle-by-candle walk. Liquidation tested every candle against the worst-case intra-candle extreme (LOW for a long, HIGH for a short) using the schedule's maintenance-margin tier. A liquidated trade books its loss and ends — never resampled, never dropped. |
+| `measure.py` | §5 | 10,000 paths per window, P by percentile of the realized total inside the null, percentile-of-percentile CI from re-drawn null batches, rolling sub-windows at the signed length and step. |
+| `verdict.py` | §6 | The frozen three-valued map. Forced-GRAY caps (CI width > 40 pts; rolling P straddling both cut lines) are tested before the point estimate and cannot be overridden. A DEAD ruling carries the §0 scope statement verbatim. |
+| `report.py` | §7 | The seven sections in order. Each asserted artifact is checked to exist as its field is written, the liquidation counts are consumed rather than merely produced, and an existing report is never overwritten. |
+| `run.py` | — | Entrypoint. With the prereg unsigned, nothing below the gate is reachable. |
+
+## Running it, once the prereg is signed
+
+```bash
+python3 harness/run.py --check          # what is still blocking
+
+python3 harness/run.py \
+  --candles  data/btc_1h.csv \          # ts,open,high,low,close
+  --funding  data/btc_funding.csv \     # ts,funding_rate
+  --schedule data/binance_perp.json \
+  --out      results/RESULT-<date>.md \
+  --seed     <recorded in the report>
+```
+
+The ledger path is not a flag — it comes from the signed §2.1 field, so the
+report cannot cite a ledger the ruling did not name.
+
+## Tests
+
+```bash
+cd harness && python3 -m unittest discover -s tests -t .
+```
+
+37 tests. Each drives one gate into its refusal — a check that cannot fail is
+decorative. The signing tests also drive the gate into its pass state, so it is
+not merely a permanent "no". `tests/test_pipeline_smoke.py` runs §3–§7 end to
+end on **fabricated** prices, funding and calls; it tests the machinery, never
+the thesis.
+
+## Operator-supplied schedule
+
+§1 fixes the fee schedule and funding as data, so this harness reads them and
+defaults nothing. The schedule JSON must carry every field:
+
+```json
+{
+  "identifier": "Binance:perp",
+  "settlement": "linear",
+  "taker_fee": 0.0005,
+  "maker_fee": 0.0002,
+  "liquidation_fee": 0.005,
+  "null_entry_fee_type": "taker",
+  "null_exit_fee_type": "taker",
+  "maintenance_margin_tiers": [{"max_notional": 1000000, "mmr": 0.005}]
+}
+```
+
+`null_entry_fee_type` / `null_exit_fee_type` are operator choices, not the
+harness's: whether a null trade is filled as taker or maker changes the cost
+match, so the harness refuses rather than picking.
+
+## Cost model, stated (it is not in the prereg)
+
+The prereg fixes ×4 notional, realized fees and realized funding, but not the
+arithmetic that turns a price path into coins. What is implemented:
+
+- `margin_coins = stack_fraction` of the baseline stack;
+  `notional_quote = 4 × margin_coins × entry_px`.
+- Liquidation price `entry_px × (1 ∓ (1/4 − mmr))` for long/short, `mmr` from
+  the schedule's tier for that notional.
+- **linear** settlement: coin PnL `= base_size × (exit − entry) × dir / exit_px`.
+  **inverse**: `= notional_quote × (1/entry − 1/exit) × dir`. Which one applies
+  is read from the schedule, never inferred from the product name.
+- Fees charged on the notional at each leg, converted to coins at that leg's price.
+- Funding charged at each realized funding stamp inside the hold, on the
+  position's notional at that stamp's mark.
+- A liquidation books `−margin_coins − liquidation fee`; fees and funding are
+  not added on top, because the margin is already fully consumed.
+
+Entries are taken at the entry candle's **open** and scheduled exits at a
+candle **close**.
+
+## Open questions the operator should settle before signing
+
+These change the null, so they are named here rather than decided quietly:
+
+1. **Duration source inside a rolling sub-window.** With N_calls ≥ 5 the harness
+   draws sub-window durations from the whole ledger's D; under the paired
+   fallback it uses that sub-window's own calls. Sign which one "repeat the
+   entire procedure" (§5) means.
+2. **What the CI measures.** §5 specifies a percentile-of-percentile CI from
+   re-drawn *null* batches, which is what is implemented. It captures
+   null-sampling noise only, not the sampling noise in N_calls itself, so at
+   10,000 paths it will usually be a few points wide and the 40-point cap will
+   rarely bind. If the cap was meant to catch a thin ledger, the CI has to be
+   re-drawn over the calls too — and that is a prereg change, admissible only
+   before the first run.
+3. **Block bootstrap placement.** A path samples a block, takes a random phase
+   inside it, and chains trades forward from there, moving to a freshly sampled
+   block when the current one is exhausted or a placement collides. This keeps
+   within-block serial dependence, which is the point of a block bootstrap;
+   sampling a block and then one uniform entry inside it would collapse back to
+   the i.i.d. draw §3.3 forbids.
+
+## What this harness does not do
+
+It does not fill any OPERATOR-SIGN field, propose values into the ruling, or
+carry defaults for venue, product, window, ledger, block length, sizing,
+rolling geometry or cut lines. Scaffold only.
