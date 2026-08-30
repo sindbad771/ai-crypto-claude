@@ -113,7 +113,18 @@ A check that cannot fail is decorative — implement as assertion, not comment.
   ~25% minus maintenance margin buffer triggers liquidation.
   - Maintenance margin: use signed venue's actual tier for the notional.
   - Intra-candle: test against candle HIGH (short) / LOW (long) — worst case.
-  - Liquidated path books the loss including liquidation fee; trade ends there.
+  - Liquidated path books a total loss capped at the posted margin; the
+    liquidation fee is extracted from that margin at the bankruptcy-adjusted
+    price, not added on top of it. Booking margin + fee overstates the loss on
+    NULL paths only — the call side carries realized ledger numbers — so the
+    bias runs toward CLEARS, in favour of the thesis under test. A bias that
+    flatters the claim under test cannot be waved through as conservative.
+  - The entry fee is deducted from margin at entry, so the liquidation
+    threshold is computed on margin net of that fee and of the liquidation-fee
+    reserve: adverse fraction = (1/leverage)·(1 − entry_fee/margin) − mmr −
+    liquidation_fee. Liquidation therefore arrives marginally earlier than the
+    bare 1/leverage − mmr line, and no cost is booked twice.
+  - Trade ends at liquidation.
 - Liquidated trades are NOT resampled and NOT dropped. Dropping resurrects
   dead paths and overstates the null (named failure mode; assert against it:
   output must report liquidation count per path, and the count must be
@@ -231,3 +242,12 @@ log closes. One amendment, one commit.
   construction. The cap exists to catch ledger thinness, so the CI now
   resamples the call set (moving-block when calls overlap in time) and places
   each resampled realized total against the same null.
+
+- **A3 — liquidation booking capped at margin (§4).** The drafted booking of
+  −margin − liquidation fee double-counted: on venue, the fee is taken out of
+  the margin at the bankruptcy-adjusted price, so the total loss is the margin.
+  The overstatement fell on null paths only and therefore biased toward CLEARS
+  — for the thesis under test, not against it. Fixed rather than signed as a
+  stated bias. The entry fee is now modelled where it is actually charged
+  (against margin at entry), which pulls the liquidation threshold marginally
+  closer instead of being booked on top of a liquidated trade.

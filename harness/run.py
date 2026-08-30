@@ -156,7 +156,21 @@ def execute(prereg, candles_path, funding_path, schedule_path, out_path, seed):
             aggregate=aggregate,
             rolling=rolling,
             ruling=ruling,
-            notes=duration_notes + [stack_note, f"RNG seed: {seed}"],
+            notes=duration_notes
+            + [
+                stack_note,
+                "§4 cost model: liquidation books −margin exactly; the liquidation fee is "
+                "extracted from that margin, not added on top, and the entry fee is charged "
+                "against margin at entry, so the threshold is "
+                "(1/L)·(1 − entry_fee/margin) − mmr − liquidation_fee (amendment A3)",
+                "§4 fills as signed in the schedule: entry %s, exit %s, settlement %s"
+                % (
+                    schedule.null_entry_fee_type,
+                    schedule.null_exit_fee_type,
+                    schedule.settlement,
+                ),
+                f"RNG seed: {seed}",
+            ],
             skipped_subwindows=skipped,
         ),
     )

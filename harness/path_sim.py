@@ -8,14 +8,19 @@ and ends there: it is never resampled and never dropped.
 Cost model, stated explicitly because the report must declare it:
   margin_coins    = stack_fraction of the baseline stack
   notional_quote  = leverage * margin_coins * entry_px
-  liq price       = entry_px * (1 -/+ 1/leverage +/- mmr)   long/short
+  liq price       = entry_px * (1 -/+ b), b = (1/leverage)(1 - entry_fee/margin)
+                    - mmr - liquidation_fee   (long/short)
   linear settle   : coin pnl = base_size * (exit - entry) * dir / exit_px
   inverse settle  : coin pnl = notional_quote * (1/entry - 1/exit) * dir
   fees            : rate * notional_at_that_leg, converted to coins at that leg
   funding         : realized rate at each funding stamp inside the hold,
                     charged on the position's notional at that stamp
-  liquidation     : books -margin_coins - liquidation fee; fees and funding are
-                    not added on top, the margin is already fully consumed
+  liquidation     : books -margin_coins exactly. The liquidation fee is taken
+                    out of that margin at the bankruptcy-adjusted price, not
+                    added on top of it, and the entry fee is already inside the
+                    threshold above. Booking margin + fee would overstate null
+                    losses only, biasing toward CLEARS — toward the thesis
+                    under test rather than against it (§4, amendment A3).
 """
 
 from __future__ import annotations
@@ -46,9 +51,21 @@ def _dir(side: str) -> int:
     raise ValueError(f"side must be long or short, got {side!r}")
 
 
-def liquidation_price(entry_px: float, side: str, leverage: float, mmr: float) -> float:
-    """Isolated-margin liquidation price for the signed leverage and tier."""
-    buffer = 1.0 / leverage - mmr
+def liquidation_price(
+    entry_px: float,
+    side: str,
+    leverage: float,
+    mmr: float,
+    liquidation_fee: float = 0.0,
+    entry_fee_ratio: float = 0.0,
+) -> float:
+    """Isolated-margin liquidation price for the signed leverage and tier.
+
+    `entry_fee_ratio` is the entry fee as a fraction of posted margin: the fee
+    is charged against margin at entry, so it moves the threshold closer rather
+    than being booked separately when the trade dies (§4, amendment A3).
+    """
+    buffer = (1.0 / leverage) * (1.0 - entry_fee_ratio) - mmr - liquidation_fee
     return entry_px * (1 - buffer) if side == "long" else entry_px * (1 + buffer)
 
 
@@ -76,7 +93,18 @@ def simulate_trade(
     notional_quote = leverage * margin_coins * entry_px
     base_size = notional_quote / entry_px
     mmr = schedule.mmr_for(notional_quote)
-    liq_px = liquidation_price(entry_px, side, leverage, mmr)
+    if schedule.settlement == "linear":
+        entry_fee_coins = schedule.fee_rate(schedule.null_entry_fee_type) * base_size
+    else:
+        entry_fee_coins = schedule.fee_rate(schedule.null_entry_fee_type) * notional_quote / entry_px
+    liq_px = liquidation_price(
+        entry_px,
+        side,
+        leverage,
+        mmr,
+        liquidation_fee=schedule.liquidation_fee,
+        entry_fee_ratio=entry_fee_coins / margin_coins,
+    )
 
     index = entry_index
     walked = 0
@@ -104,30 +132,28 @@ def simulate_trade(
         raise IndexError("candle series ends before the scheduled exit")
 
     if liquidated:
-        if schedule.settlement == "linear":
-            liq_fee_coins = schedule.liquidation_fee * base_size
-        else:
-            liq_fee_coins = schedule.liquidation_fee * notional_quote / exit_px
+        # A3: total loss is the posted margin, no more. The liquidation fee is
+        # extracted from that margin, and the entry fee already moved the
+        # threshold above; adding either on top would overstate null losses.
         return Trade(
-            coin_pnl=-margin_coins - liq_fee_coins,
+            coin_pnl=-margin_coins,
             liquidated=True,
             entry_ts=entry.ts,
             exit_ts=exit_ts,
             entry_px=entry_px,
             exit_px=exit_px,
-            fee_coins=liq_fee_coins,
+            fee_coins=entry_fee_coins,
             funding_coins=0.0,
             candles_walked=walked,
         )
 
     if schedule.settlement == "linear":
         price_pnl = base_size * (exit_px - entry_px) * direction / exit_px
-        entry_fee = schedule.fee_rate(schedule.null_entry_fee_type) * base_size
         exit_fee = schedule.fee_rate(schedule.null_exit_fee_type) * base_size
     else:
         price_pnl = notional_quote * (1.0 / entry_px - 1.0 / exit_px) * direction
-        entry_fee = schedule.fee_rate(schedule.null_entry_fee_type) * notional_quote / entry_px
         exit_fee = schedule.fee_rate(schedule.null_exit_fee_type) * notional_quote / exit_px
+    entry_fee = entry_fee_coins
 
     funding_coins = 0.0
     for stamp, rate in funding.between(entry.ts, exit_ts):

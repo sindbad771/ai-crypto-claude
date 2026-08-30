@@ -322,8 +322,30 @@ class TestPathSimulation(unittest.TestCase):
             candles, funding, schedule = self.build(tmp, low_factor=0.70)
             trade = simulate_trade(candles, funding, schedule, 0, 24 * HOUR, "long", 0.1, 4.0)
             self.assertTrue(trade.liquidated)
-            self.assertLess(trade.coin_pnl, -0.1)
             self.assertEqual(trade.candles_walked, 1)
+
+    def test_liquidation_loss_is_capped_at_the_posted_margin(self):
+        """A3: −margin exactly. Margin + fee would bias the null toward CLEARS."""
+        with tempfile.TemporaryDirectory() as tmp:
+            candles, funding, schedule = self.build(tmp, low_factor=0.70)
+            trade = simulate_trade(candles, funding, schedule, 0, 24 * HOUR, "long", 0.1, 4.0)
+            self.assertAlmostEqual(trade.coin_pnl, -0.1, places=12)
+            self.assertGreater(trade.fee_coins, 0.0)  # the entry fee was paid, inside the margin
+            self.assertEqual(trade.funding_coins, 0.0)
+
+    def test_fees_pull_the_liquidation_threshold_closer(self):
+        """A3: the entry fee is charged against margin, so death arrives earlier."""
+        bare = liquidation_price(100.0, "long", 4, 0.005)
+        with_fees = liquidation_price(
+            100.0, "long", 4, 0.005, liquidation_fee=0.005, entry_fee_ratio=0.002
+        )
+        self.assertGreater(with_fees, bare)
+        self.assertAlmostEqual(with_fees, 100.0 * (1 - (0.25 * 0.998 - 0.005 - 0.005)), places=12)
+        short_bare = liquidation_price(100.0, "short", 4, 0.005)
+        short_fees = liquidation_price(
+            100.0, "short", 4, 0.005, liquidation_fee=0.005, entry_fee_ratio=0.002
+        )
+        self.assertLess(short_fees, short_bare)
 
     def test_surviving_trade_pays_fees_and_funding(self):
         with tempfile.TemporaryDirectory() as tmp:
