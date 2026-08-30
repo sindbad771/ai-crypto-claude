@@ -136,16 +136,15 @@ single-digit ledger this is wide and the cap binds — the intended behaviour.
 the harness checks it: an overlapping ledger signed `n/a` is refused, not
 silently resampled i.i.d.
 
-## Open questions the operator should settle before signing
+**Block placement — confirmed, nothing further to sign.** A path samples a
+block, takes a random phase inside it, and chains trades forward from there,
+moving to a freshly sampled block when the current one is exhausted or a
+placement collides. This keeps within-block serial dependence, which is the
+point of a block bootstrap; sampling a block and then one uniform entry inside
+it would collapse back to the i.i.d. draw §3.3 forbids. The only signature this
+needs is the block length itself (§3.3).
 
-These change the null, so they are named here rather than decided quietly:
-
-1. **Block bootstrap placement.** A path samples a block, takes a random phase
-   inside it, and chains trades forward from there, moving to a freshly sampled
-   block when the current one is exhausted or a placement collides. This keeps
-   within-block serial dependence, which is the point of a block bootstrap;
-   sampling a block and then one uniform entry inside it would collapse back to
-   the i.i.d. draw §3.3 forbids.
+No open questions remain. What blocks the run now is signature, not design.
 
 ## What this harness does not do
 
