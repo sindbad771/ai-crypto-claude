@@ -58,10 +58,11 @@ def signed_text() -> str:
             "fixed-duration rule: match each call's duration exactly, paired",
         ),
         ("OPERATOR-SIGN: ________ candles", "168 candles"),
+        ("Sub-window floor N_min: OPERATOR-SIGN: ____ calls", "Sub-window floor N_min: 3 calls"),
         ("Stack fraction per trade: OPERATOR-SIGN: ________", "Stack fraction per trade: 0.1"),
         (
-            "length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________.",
-            "length 30d, step 15d.",
+            "length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________,",
+            "length 30d, step 15d,",
         ),
         ("| P ≥ OPERATOR-SIGN: ____", "| P ≥ 60"),
         ("| OPERATOR-SIGN: ____ < P < ____", "| 40 < P < 60"),
@@ -96,6 +97,7 @@ class TestPreregGate(unittest.TestCase):
             self.assertEqual(values["venue"], "Binance")
             self.assertEqual(values["product"], "perp")
             self.assertEqual(values["block_length_candles"], 168)
+            self.assertEqual(values["subwindow_call_floor"], 3)
             self.assertEqual((values["dead_cut"], values["clears_cut"]), (40.0, 60.0))
 
     def test_status_line_alone_blocks(self):

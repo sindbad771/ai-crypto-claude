@@ -48,7 +48,7 @@ report cannot cite a ledger the ruling did not name.
 cd harness && python3 -m unittest discover -s tests -t .
 ```
 
-37 tests. Each drives one gate into its refusal — a check that cannot fail is
+40 tests. Each drives one gate into its refusal — a check that cannot fail is
 decorative. The signing tests also drive the gate into its pass state, so it is
 not merely a permanent "no". `tests/test_pipeline_smoke.py` runs §3–§7 end to
 end on **fabricated** prices, funding and calls; it tests the machinery, never
@@ -97,22 +97,29 @@ arithmetic that turns a price path into coins. What is implemented:
 Entries are taken at the entry candle's **open** and scheduled exits at a
 candle **close**.
 
+## Settled by amendment (see §9 of the prereg)
+
+**A1 — rolling sub-window durations and floor.** A sub-window draws D from its
+own measured calls, never from the whole-window ledger: borrowed durations
+unmatch the null exactly where regime dependence is what rolling windows exist
+to detect. A sub-window carrying fewer than the signed `N_min` calls renders
+UNMEASURED, is excluded from the rolling P distribution, and is logged with its
+count. On a thin ledger most sub-windows will be UNMEASURED; that is the honest
+picture. If every sub-window falls below the floor, the run refuses rather than
+reporting a single-window P.
+
 ## Open questions the operator should settle before signing
 
 These change the null, so they are named here rather than decided quietly:
 
-1. **Duration source inside a rolling sub-window.** With N_calls ≥ 5 the harness
-   draws sub-window durations from the whole ledger's D; under the paired
-   fallback it uses that sub-window's own calls. Sign which one "repeat the
-   entire procedure" (§5) means.
-2. **What the CI measures.** §5 specifies a percentile-of-percentile CI from
+1. **What the CI measures.** §5 specifies a percentile-of-percentile CI from
    re-drawn *null* batches, which is what is implemented. It captures
    null-sampling noise only, not the sampling noise in N_calls itself, so at
    10,000 paths it will usually be a few points wide and the 40-point cap will
    rarely bind. If the cap was meant to catch a thin ledger, the CI has to be
    re-drawn over the calls too — and that is a prereg change, admissible only
    before the first run.
-3. **Block bootstrap placement.** A path samples a block, takes a random phase
+2. **Block bootstrap placement.** A path samples a block, takes a random phase
    inside it, and chains trades forward from there, moving to a freshly sampled
    block when the current one is exhausted or a placement collides. This keeps
    within-block serial dependence, which is the point of a block bootstrap;

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import random
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +24,10 @@ from null_model import NullConfig, NullRefusal, build_duration_source, build_sta
 from prereg_gate import PreregInconsistent, PreregUnsigned, audit, load_signed
 from report import ReportRefusal, build_report, write_report
 from verdict import rule
+
+def iso(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 DEFAULT_PREREG = Path(__file__).resolve().parents[1] / "prereg" / "PREREG-btc-x4-random-entry-vs-direction-call.md"
 
@@ -81,14 +86,23 @@ def execute(prereg, candles_path, funding_path, schedule_path, out_path, seed):
         rolling_windows(start_ts, end_ts, length_s, step_s), start=1
     ):
         sub_calls = calls_within(ledger, sub_start, sub_end)
-        if not sub_calls:
-            skipped.append(f"sub-window {index}: no measured calls inside it")
+        # §3.1 (A1): a sub-window draws its durations from its own calls, and one
+        # carrying fewer than the signed floor renders UNMEASURED rather than
+        # borrowing the whole ledger's D.
+        if len(sub_calls) < prereg.subwindow_call_floor:
+            skipped.append(
+                "sub-window %d (%s → %s): UNMEASURED, %d measured calls < floor N_min=%d"
+                % (
+                    index,
+                    iso(sub_start),
+                    iso(sub_end),
+                    len(sub_calls),
+                    prereg.subwindow_call_floor,
+                )
+            )
             continue
-        # Sub-window duration source: the whole ledger's D, or this sub-window's own
-        # calls under the paired fallback. §5 does not settle which — see the open
-        # questions in harness/README.md; the operator signs it before the first run.
         sub_config = NullConfig(
-            durations_s=[c.duration_s for c in sub_calls] if paired else durations,
+            durations_s=[c.duration_s for c in sub_calls],
             paired_durations=paired,
             stack_sampler=stack_sampler,
             block_length_candles=prereg.block_length_candles,
@@ -112,8 +126,9 @@ def execute(prereg, candles_path, funding_path, schedule_path, out_path, seed):
         )
     if not rolling:
         raise NullRefusal(
-            "no rolling sub-window carried a measured call; a single-window P alone is "
-            "structurally inadmissible under §5"
+            "every rolling sub-window is UNMEASURED under the §3.1 floor (%d of them); "
+            "a single-window P alone is structurally inadmissible under §5"
+            % len(skipped)
         )
 
     ruling = rule(

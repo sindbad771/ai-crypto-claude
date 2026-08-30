@@ -133,8 +133,11 @@ def build_report(
             )
     else:
         add("- Rolling sub-windows: none produced")
+    add(f"- UNMEASURED sub-windows: {len(skipped_subwindows)} (excluded from the rolling P distribution)")
     for skipped in skipped_subwindows:
-        add(f"  - SKIPPED {skipped}")
+        add(f"  - {skipped}")
+    if not skipped_subwindows:
+        add("  - none")
     add("")
 
     add("## 4. P with CI, and side diagnostics")

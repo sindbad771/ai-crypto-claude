@@ -69,6 +69,7 @@ class SignedPrereg:
     fallback_duration_rule: str
     block_length_candles: int
     stack_fraction_rule: str
+    subwindow_call_floor: int
     rolling_length: str
     rolling_step: str
     dead_cut: float
@@ -239,9 +240,15 @@ def audit(path: Path) -> tuple[list[str], dict]:
         cast=lambda v: int(_numbers(v)[0]),
     )
     take_line("Stack fraction per trade:", "stack_fraction_rule", "§3.5 stack fraction rule")
+    take_line(
+        "Sub-window floor N_min:",
+        "subwindow_call_floor",
+        "§3.1 rolling sub-window call floor N_min",
+        cast=lambda v: int(_numbers(v)[0]),
+    )
 
     roll_pattern = re.compile(
-        r"length\s*(?:OPERATOR-SIGN:)?\s*([^,]+),\s*step\s*(?:OPERATOR-SIGN:)?\s*([^.\n]+)"
+        r"length\s*(?:OPERATOR-SIGN:)?\s*([^,]+),\s*step\s*(?:OPERATOR-SIGN:)?\s*([^,.\n]+)"
     )
     roll = next(
         (m for m in (roll_pattern.search(line) for line in text.splitlines()) if m),
@@ -309,6 +316,11 @@ def load_signed(path: Path) -> SignedPrereg:
         )
     if not (0 <= dead <= 100 and 0 <= clears <= 100):
         raise PreregInconsistent("§6 cut lines must be percentiles in [0, 100]")
+    if values["subwindow_call_floor"] < 1:
+        raise PreregInconsistent(
+            "§3.1 sub-window call floor must be at least 1 call, got "
+            f"{values['subwindow_call_floor']}"
+        )
 
     return SignedPrereg(
         path=path,
@@ -323,6 +335,7 @@ def load_signed(path: Path) -> SignedPrereg:
         fallback_duration_rule=values["fallback_duration_rule"],
         block_length_candles=values["block_length_candles"],
         stack_fraction_rule=values["stack_fraction_rule"],
+        subwindow_call_floor=values["subwindow_call_floor"],
         rolling_length=values["rolling_length"],
         rolling_step=values["rolling_step"],
         dead_cut=dead,

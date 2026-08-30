@@ -67,6 +67,15 @@ A check that cannot fail is decorative — implement as assertion, not comment.
 - If N_calls < 5, durations are too few to form D: fall back to
   OPERATOR-SIGN fixed-duration rule: __________ (e.g. "match each call's
   duration exactly, paired") — operator must choose, harness refuses default.
+- Rolling sub-windows form their own D from that sub-window's own measured
+  calls, never from the whole-window ledger. Whole-ledger durations would make
+  a sub-window's null hold positions the desk never held in that regime, and
+  regime dependence is the thing rolling windows exist to detect.
+- Sub-window floor N_min: OPERATOR-SIGN: ____ calls (propose 3). A sub-window
+  carrying fewer than N_min measured calls renders UNMEASURED and is excluded
+  from the rolling P distribution with a logged count — never silently
+  included, never smoothed over with foreign durations. Many UNMEASURED
+  sub-windows on a thin ledger is the honest picture, not a fault.
 
 ### 3.2 Side assignment (BOTH-side rule)
 - Each random trade draws side ∈ {long, short} with p = 0.5, independent.
@@ -119,9 +128,10 @@ A check that cannot fail is decorative — implement as assertion, not comment.
 - Statistic: percentile P of the direction-call ledger's realized total coin
   outcome within the null distribution.
 - Rolling windows: repeat the entire procedure over rolling sub-windows,
-  length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________.
-  Report distribution of P across sub-windows. Single-window P alone is
-  structurally inadmissible.
+  length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________, each drawing
+  its durations from its own calls under the §3.1 floor.
+  Report distribution of P across sub-windows, and the UNMEASURED sub-window
+  count beside it. Single-window P alone is structurally inadmissible.
 - Effective sample size: report N_calls and the bootstrap CI of P
   (percentile-of-percentile CI from re-drawn null batches). If the 90% CI of
   P spans more than 40 percentile points, verdict is capped at GRAY
@@ -153,7 +163,8 @@ Three-valued. Never collapse to binary.
 Report must contain, in order:
 1. Header: all §1 dimensions, N_calls, prereg commit hash.
 2. UNMEASURED ledger rows count + reasons.
-3. Null distribution summary (aggregate + rolling), liquidation counts.
+3. Null distribution summary (aggregate + rolling), UNMEASURED sub-window
+   count + reasons, liquidation counts.
 4. P with CI. Long-only / short-only diagnostic sub-distributions.
 5. Verdict from §6 map, mechanical, with triggered condition named.
 6. Scope statement (§0).
@@ -174,7 +185,22 @@ Every asserted artifact in the report must be verified to exist at write time
 - [ ] Block length
 - [ ] Stack fraction rule
 - [ ] Rolling window length + step
+- [ ] Rolling sub-window call floor (N_min)
 - [ ] Verdict cut lines (three values)
 - [ ] Signature line: signed by Aleksandr, date, commit hash
 
 SOVEREIGN may fill nothing on this checklist. Scaffold only.
+
+---
+
+## 9. AMENDMENT LOG (pre-run only)
+
+Amendments are admissible only while no results exist. Once the first run
+produces a result, §6 forbids adding safeguards, caveats or re-runs, and this
+log closes. One amendment, one commit.
+
+- **A1 — rolling sub-window duration source and floor (§3.1, §5, §7, §8).**
+  Whole-ledger D inside a sub-window unmatched the null exactly where regime
+  dependence matters; sub-window-own D degenerates on one or two calls. Signed
+  resolution: sub-window-own D with an N_min floor, sub-windows below it
+  rendered UNMEASURED and logged.

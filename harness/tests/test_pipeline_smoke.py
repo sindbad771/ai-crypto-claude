@@ -20,6 +20,7 @@ from pathlib import Path
 HARNESS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HARNESS))
 
+from null_model import NullRefusal  # noqa: E402
 from prereg_gate import SignedPrereg  # noqa: E402
 from run import execute  # noqa: E402
 
@@ -121,6 +122,7 @@ class TestPipelineSmoke(unittest.TestCase):
                 fallback_duration_rule="match each call's duration exactly, paired",
                 block_length_candles=168,
                 stack_fraction_rule="0.1",
+                subwindow_call_floor=3,
                 rolling_length="30d",
                 rolling_step="15d",
                 dead_cut=40.0,
@@ -169,3 +171,102 @@ class TestPipelineSmoke(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestRollingFloor(unittest.TestCase):
+    """§3.1 (A1): sub-windows draw their own durations, or render UNMEASURED."""
+
+    def build(self, tmp: Path, floor: int):
+        candles, funding, schedule, ledger = fabricate(tmp)
+        prereg = SignedPrereg(
+            path=tmp / "fabricated-prereg.md",
+            commit="0" * 40,
+            asset="BTC",
+            venue="Binance",
+            product="perp",
+            leverage=4.0,
+            window_start="2024-01-01T00:00:00Z",
+            window_end="2024-03-29T00:00:00Z",
+            ledger_path=str(ledger),
+            fallback_duration_rule="match each call's duration exactly, paired",
+            block_length_candles=168,
+            stack_fraction_rule="0.1",
+            subwindow_call_floor=floor,
+            rolling_length="30d",
+            rolling_step="15d",
+            dead_cut=40.0,
+            clears_cut=60.0,
+            n_paths=40,
+            signature_line="fabricated fixture — not a signature",
+            scope_statement=SCOPE,
+        )
+        prereg.path.write_text("fabricated fixture\n", encoding="utf-8")
+        return prereg, candles, funding, schedule
+
+    def test_thin_subwindows_render_unmeasured_and_are_logged(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            prereg, candles, funding, schedule = self.build(tmp, floor=5)
+            _, written = execute(
+                prereg=prereg,
+                candles_path=candles,
+                funding_path=funding,
+                schedule_path=schedule,
+                out_path=tmp / "r.md",
+                seed=5,
+            )
+            body = written.read_text(encoding="utf-8")
+            self.assertIn("- UNMEASURED sub-windows: 3", body)
+            self.assertIn("measured calls < floor N_min=5", body)
+            self.assertIn("Rolling sub-windows: 1", body)
+
+    def test_every_subwindow_below_the_floor_refuses(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            prereg, candles, funding, schedule = self.build(tmp, floor=9)
+            with self.assertRaises(NullRefusal) as ctx:
+                execute(
+                    prereg=prereg,
+                    candles_path=candles,
+                    funding_path=funding,
+                    schedule_path=schedule,
+                    out_path=tmp / "r.md",
+                    seed=5,
+                )
+            self.assertIn("every rolling sub-window is UNMEASURED", str(ctx.exception))
+
+    def test_subwindow_durations_come_from_its_own_calls(self):
+        import run as run_module
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            prereg, candles, funding, schedule = self.build(tmp, floor=3)
+            captured: list[dict] = []
+            original = run_module.run_window
+
+            def spy(**kwargs):
+                captured.append(kwargs)
+                return original(**kwargs)
+
+            run_module.run_window = spy
+            try:
+                execute(
+                    prereg=prereg,
+                    candles_path=candles,
+                    funding_path=funding,
+                    schedule_path=schedule,
+                    out_path=tmp / "r.md",
+                    seed=5,
+                )
+            finally:
+                run_module.run_window = original
+
+            subs = [k for k in captured if k["label"].startswith("sub-window")]
+            self.assertTrue(subs)
+            for kwargs in subs:
+                own = sorted(c.duration_s for c in kwargs["ledger_calls"])
+                self.assertEqual(sorted(kwargs["config"].durations_s), own)
+            aggregate = captured[0]
+            self.assertGreater(
+                len(aggregate["config"].durations_s), len(subs[0]["config"].durations_s)
+            )
