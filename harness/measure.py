@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 from inputs import Candles, Funding, Ledger, Schedule
@@ -24,11 +25,60 @@ def parse_duration(text: str) -> int:
 
 def percentile_of(value: float, sample: list[float]) -> float:
     """Percentile of `value` within `sample`, ties counted at half weight."""
-    if not sample:
+    return percentile_of_sorted(value, sorted(sample))
+
+
+def percentile_of_sorted(value: float, ordered: list[float]) -> float:
+    """Same statistic against an already-sorted null, for the B-fold level 2."""
+    if not ordered:
         raise NullRefusal("cannot locate a percentile inside an empty null distribution")
-    below = sum(1 for x in sample if x < value)
-    equal = sum(1 for x in sample if x == value)
-    return 100.0 * (below + 0.5 * equal) / len(sample)
+    below = bisect_left(ordered, value)
+    equal = bisect_right(ordered, value) - below
+    return 100.0 * (below + 0.5 * equal) / len(ordered)
+
+
+def calls_overlap(calls: list) -> bool:
+    """True if any two measured calls are open at the same time (§5 block rule)."""
+    spans = sorted((c.entry_ts, c.exit_ts) for c in calls)
+    return any(nxt[0] < cur[1] for cur, nxt in zip(spans, spans[1:]))
+
+
+def require_admissible_call_resample(
+    label: str, calls: list, block_length: int | None
+) -> bool:
+    """§5 block rule: n/a is a claim about the ledger, and it is checked."""
+    overlapped = calls_overlap(calls)
+    if overlapped and block_length is None:
+        raise NullRefusal(
+            "§5 block rule: %s carries calls that overlap in time, but the ruling signed "
+            "n/a for the call-block length; an i.i.d. call resample is inadmissible here"
+            % label
+        )
+    return overlapped
+
+
+def resample_call_totals(
+    calls: list, resamples: int, block_length: int | None, rng: random.Random
+) -> list[float]:
+    """Level 1: resample the call set, i.i.d. or moving-block, B times."""
+    coins = [c.coin_result for c in sorted(calls, key=lambda c: c.entry_ts)]
+    count = len(coins)
+    if count == 0:
+        raise NullRefusal("cannot resample an empty call set")
+
+    totals: list[float] = []
+    for _ in range(resamples):
+        if block_length is None:
+            picks = [coins[rng.randrange(count)] for _ in range(count)]
+        else:
+            length = min(block_length, count)
+            picks = []
+            while len(picks) < count:
+                start = rng.randrange(count - length + 1)
+                picks.extend(coins[start : start + length])
+            picks = picks[:count]
+        totals.append(sum(picks))
+    return totals
 
 
 def quantile(sample: list[float], q: float) -> float:
@@ -54,6 +104,9 @@ class WindowResult:
     ci_high: float
     liquidations_per_path: list[int]
     redraws_total: int
+    ci_resamples: int
+    call_block_length: int | None
+    calls_overlapped: bool
     long_only_totals: list[float]
     short_only_totals: list[float]
     notes: list[str] = field(default_factory=list)
@@ -79,7 +132,8 @@ def run_window(
     end_ts: int,
     n_paths: int,
     rng: random.Random,
-    ci_batches: int = 200,
+    ci_resamples: int,
+    call_block_length: int | None,
 ) -> WindowResult:
     """The full §3–§5 procedure over one window."""
     first_index = candles.index_at_or_after(start_ts)
@@ -111,12 +165,14 @@ def run_window(
         liquidations.append(path.liquidations)
         redraws += path.redraws
 
-    p = percentile_of(realized_total, totals)
+    ordered = sorted(totals)
+    p = percentile_of_sorted(realized_total, ordered)
 
-    batch_ps: list[float] = []
-    for _ in range(ci_batches):
-        batch = [totals[rng.randrange(len(totals))] for _ in range(len(totals))]
-        batch_ps.append(percentile_of(realized_total, batch))
+    # §5 (A2): the CI resamples the CALLS and places each resampled realized
+    # total against the same null. A null-only CI cannot see ledger thinness.
+    overlapped = require_admissible_call_resample(label, ledger_calls, call_block_length)
+    resampled_totals = resample_call_totals(ledger_calls, ci_resamples, call_block_length, rng)
+    batch_ps = [percentile_of_sorted(total, ordered) for total in resampled_totals]
 
     return WindowResult(
         label=label,
@@ -132,6 +188,9 @@ def run_window(
         redraws_total=redraws,
         long_only_totals=longs,
         short_only_totals=shorts,
+        ci_resamples=ci_resamples,
+        call_block_length=call_block_length,
+        calls_overlapped=overlapped,
     )
 
 

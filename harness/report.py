@@ -144,6 +144,18 @@ def build_report(
     add("")
     add(f"- P (aggregate) = {aggregate.p:.1f}")
     add(f"- 90% CI of P = [{aggregate.ci_low:.1f}, {aggregate.ci_high:.1f}] (width {aggregate.ci_width:.1f} pts)")
+    add(
+        "  - two-level bootstrap: B=%d call-set resamples, %s; calls overlap in time: %s"
+        % (
+            aggregate.ci_resamples,
+            (
+                "moving-block over calls (L=%d)" % aggregate.call_block_length
+                if aggregate.call_block_length is not None
+                else "i.i.d. call resample"
+            ),
+            "yes" if aggregate.calls_overlapped else "no",
+        )
+    )
     if rolling:
         rolling_ps = [w.p for w in rolling]
         add(

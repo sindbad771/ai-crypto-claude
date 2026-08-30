@@ -21,7 +21,7 @@ Pure standard library — no numpy, no pandas, no network.
 | `inputs.py` | §2 | Absence-of-read gates. A blank ledger field makes its row UNMEASURED (never 0); an absent column unmeasures every row. Candles must be monotonic, 1H or finer, and cover the window; gaps > 2 candles become GAP records. An absent funding series is a refusal, not a flat assumption; a constant series is flagged. The fee schedule's identifier must carry venue+product (fault class TAKER-without-venue). |
 | `null_model.py` | §3 | Durations from empirical D (or the signed fallback when N_calls < 5), sides at p = 0.5, entries by block bootstrap over the signed block length, N_calls non-overlapping trades per path, redraws counted. |
 | `path_sim.py` | §4 | Candle-by-candle walk. Liquidation tested every candle against the worst-case intra-candle extreme (LOW for a long, HIGH for a short) using the schedule's maintenance-margin tier. A liquidated trade books its loss and ends — never resampled, never dropped. |
-| `measure.py` | §5 | 10,000 paths per window, P by percentile of the realized total inside the null, percentile-of-percentile CI from re-drawn null batches, rolling sub-windows at the signed length and step. |
+| `measure.py` | §5 | 10,000 paths per window, P by percentile of the realized total inside the null, two-level bootstrap CI (level 1 resamples the calls, level 2 places each resampled total against the same null), rolling sub-windows at the signed length and step. |
 | `verdict.py` | §6 | The frozen three-valued map. Forced-GRAY caps (CI width > 40 pts; rolling P straddling both cut lines) are tested before the point estimate and cannot be overridden. A DEAD ruling carries the §0 scope statement verbatim. |
 | `report.py` | §7 | The seven sections in order. Each asserted artifact is checked to exist as its field is written, the liquidation counts are consumed rather than merely produced, and an existing report is never overwritten. |
 | `run.py` | — | Entrypoint. With the prereg unsigned, nothing below the gate is reachable. |
@@ -48,7 +48,7 @@ report cannot cite a ledger the ruling did not name.
 cd harness && python3 -m unittest discover -s tests -t .
 ```
 
-40 tests. Each drives one gate into its refusal — a check that cannot fail is
+47 tests. Each drives one gate into its refusal — a check that cannot fail is
 decorative. The signing tests also drive the gate into its pass state, so it is
 not merely a permanent "no". `tests/test_pipeline_smoke.py` runs §3–§7 end to
 end on **fabricated** prices, funding and calls; it tests the machinery, never
@@ -108,18 +108,25 @@ count. On a thin ledger most sub-windows will be UNMEASURED; that is the honest
 picture. If every sub-window falls below the floor, the run refuses rather than
 reporting a single-window P.
 
+**A2 — the CI resamples the calls, not just the null.** The original §5 drew CI
+batches from the null distribution alone. At 10,000 paths that CI collapses to a
+few percentile points, so the 40-point forced-GRAY cap could not fire against
+any realistic ledger — decorative green. The CI is now two-level: level 1
+resamples the measured call set B times (moving-block over calls ordered by
+entry_ts when any two calls overlap in time, i.i.d. otherwise) and recomputes
+each resample's realized total; level 2 places each of those totals against the
+same null, and the CI is the 5th–95th spread of the resulting percentiles. On a
+single-digit ledger this is wide and the cap binds — the intended behaviour.
+
+`n/a` for the call-block length is a *claim* that the calls do not overlap, and
+the harness checks it: an overlapping ledger signed `n/a` is refused, not
+silently resampled i.i.d.
+
 ## Open questions the operator should settle before signing
 
 These change the null, so they are named here rather than decided quietly:
 
-1. **What the CI measures.** §5 specifies a percentile-of-percentile CI from
-   re-drawn *null* batches, which is what is implemented. It captures
-   null-sampling noise only, not the sampling noise in N_calls itself, so at
-   10,000 paths it will usually be a few points wide and the 40-point cap will
-   rarely bind. If the cap was meant to catch a thin ledger, the CI has to be
-   re-drawn over the calls too — and that is a prereg change, admissible only
-   before the first run.
-2. **Block bootstrap placement.** A path samples a block, takes a random phase
+1. **Block bootstrap placement.** A path samples a block, takes a random phase
    inside it, and chains trades forward from there, moving to a freshly sampled
    block when the current one is exhausted or a placement collides. This keeps
    within-block serial dependence, which is the point of a block bootstrap;

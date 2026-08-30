@@ -70,6 +70,8 @@ class SignedPrereg:
     block_length_candles: int
     stack_fraction_rule: str
     subwindow_call_floor: int
+    ci_resamples: int
+    call_block_length: int | None
     rolling_length: str
     rolling_step: str
     dead_cut: float
@@ -104,6 +106,13 @@ def _line_containing(text: str, anchor: str) -> str | None:
 
 def _numbers(text: str) -> list[float]:
     return [float(m) for m in re.findall(r"-?\d+(?:\.\d+)?", text)]
+
+
+def _call_block_length(value: str) -> int | None:
+    """An integer, or the literal n/a asserting the calls do not overlap."""
+    if value.strip().lower().rstrip(".").replace("/", "") in ("na", "n a"):
+        return None
+    return int(_numbers(value)[0])
 
 
 def _status_signed(text: str) -> bool:
@@ -241,6 +250,18 @@ def audit(path: Path) -> tuple[list[str], dict]:
     )
     take_line("Stack fraction per trade:", "stack_fraction_rule", "§3.5 stack fraction rule")
     take_line(
+        "Call-set resamples B:",
+        "ci_resamples",
+        "§5 call-set resample count B",
+        cast=lambda v: int(_numbers(v.replace(",", ""))[0]),
+    )
+    take_line(
+        "Call-block length:",
+        "call_block_length",
+        "§5 call-block length",
+        cast=_call_block_length,
+    )
+    take_line(
         "Sub-window floor N_min:",
         "subwindow_call_floor",
         "§3.1 rolling sub-window call floor N_min",
@@ -316,6 +337,12 @@ def load_signed(path: Path) -> SignedPrereg:
         )
     if not (0 <= dead <= 100 and 0 <= clears <= 100):
         raise PreregInconsistent("§6 cut lines must be percentiles in [0, 100]")
+    if values["ci_resamples"] < 2:
+        raise PreregInconsistent(
+            "§5 call-set resample count B must be at least 2, got %d" % values["ci_resamples"]
+        )
+    if values["call_block_length"] is not None and values["call_block_length"] < 1:
+        raise PreregInconsistent("§5 call-block length must be at least 1 call")
     if values["subwindow_call_floor"] < 1:
         raise PreregInconsistent(
             "§3.1 sub-window call floor must be at least 1 call, got "
@@ -336,6 +363,8 @@ def load_signed(path: Path) -> SignedPrereg:
         block_length_candles=values["block_length_candles"],
         stack_fraction_rule=values["stack_fraction_rule"],
         subwindow_call_floor=values["subwindow_call_floor"],
+        ci_resamples=values["ci_resamples"],
+        call_block_length=values["call_block_length"],
         rolling_length=values["rolling_length"],
         rolling_step=values["rolling_step"],
         dead_cut=dead,

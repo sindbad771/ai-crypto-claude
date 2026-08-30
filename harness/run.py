@@ -76,6 +76,8 @@ def execute(prereg, candles_path, funding_path, schedule_path, out_path, seed):
         end_ts=end_ts,
         n_paths=prereg.n_paths,
         rng=rng,
+        ci_resamples=prereg.ci_resamples,
+        call_block_length=prereg.call_block_length,
     )
 
     length_s = parse_duration(prereg.rolling_length)
@@ -122,6 +124,8 @@ def execute(prereg, candles_path, funding_path, schedule_path, out_path, seed):
                 end_ts=sub_end,
                 n_paths=prereg.n_paths,
                 rng=rng,
+                ci_resamples=prereg.ci_resamples,
+                call_block_length=prereg.call_block_length,
             )
         )
     if not rolling:

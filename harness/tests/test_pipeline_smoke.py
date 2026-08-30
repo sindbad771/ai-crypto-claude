@@ -34,7 +34,7 @@ SCOPE = (
 )
 
 
-def fabricate(tmp: Path) -> tuple[Path, Path, Path]:
+def fabricate(tmp: Path, overlap: bool = False) -> tuple[Path, Path, Path]:
     rng = random.Random(7)
     price = 42000.0
     candle_lines = ["ts,open,high,low,close"]
@@ -60,7 +60,9 @@ def fabricate(tmp: Path) -> tuple[Path, Path, Path]:
         "entry_ts,exit_ts,side,entry_px,exit_px,fees,funding,coin_result,stack_fraction"
     ]
     for call in range(12):
-        entry_index = 40 + call * 160
+        # In overlap mode calls are paired so each odd call opens while the
+        # previous one is still open — the §5 block rule's trigger condition.
+        entry_index = 40 + (call // 2) * 160 + (call % 2) * 24 if overlap else 40 + call * 160
         exit_index = entry_index + 48
         entry_px, exit_px = prices[entry_index], prices[exit_index]
         side = "long" if call % 2 == 0 else "short"
@@ -123,6 +125,8 @@ class TestPipelineSmoke(unittest.TestCase):
                 block_length_candles=168,
                 stack_fraction_rule="0.1",
                 subwindow_call_floor=3,
+                ci_resamples=200,
+                call_block_length=None,
                 rolling_length="30d",
                 rolling_step="15d",
                 dead_cut=40.0,
@@ -176,8 +180,8 @@ if __name__ == "__main__":
 class TestRollingFloor(unittest.TestCase):
     """§3.1 (A1): sub-windows draw their own durations, or render UNMEASURED."""
 
-    def build(self, tmp: Path, floor: int):
-        candles, funding, schedule, ledger = fabricate(tmp)
+    def build(self, tmp: Path, floor: int, overlap: bool = False):
+        candles, funding, schedule, ledger = fabricate(tmp, overlap=overlap)
         prereg = SignedPrereg(
             path=tmp / "fabricated-prereg.md",
             commit="0" * 40,
@@ -192,6 +196,8 @@ class TestRollingFloor(unittest.TestCase):
             block_length_candles=168,
             stack_fraction_rule="0.1",
             subwindow_call_floor=floor,
+            ci_resamples=200,
+            call_block_length=None,
             rolling_length="30d",
             rolling_step="15d",
             dead_cut=40.0,
@@ -219,6 +225,21 @@ class TestRollingFloor(unittest.TestCase):
             self.assertIn("- UNMEASURED sub-windows: 3", body)
             self.assertIn("measured calls < floor N_min=5", body)
             self.assertIn("Rolling sub-windows: 1", body)
+
+    def test_overlapping_calls_with_na_block_length_refuse(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            prereg, candles, funding, schedule = self.build(tmp, floor=3, overlap=True)
+            with self.assertRaises(NullRefusal) as ctx:
+                execute(
+                    prereg=prereg,
+                    candles_path=candles,
+                    funding_path=funding,
+                    schedule_path=schedule,
+                    out_path=tmp / "r.md",
+                    seed=5,
+                )
+            self.assertIn("overlap in time", str(ctx.exception))
 
     def test_every_subwindow_below_the_floor_refuses(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -132,10 +132,27 @@ A check that cannot fail is decorative — implement as assertion, not comment.
   its durations from its own calls under the §3.1 floor.
   Report distribution of P across sub-windows, and the UNMEASURED sub-window
   count beside it. Single-window P alone is structurally inadmissible.
-- Effective sample size: report N_calls and the bootstrap CI of P
-  (percentile-of-percentile CI from re-drawn null batches). If the 90% CI of
-  P spans more than 40 percentile points, verdict is capped at GRAY
-  regardless of point estimate. This cap is mechanical, not judgment.
+- Effective sample size: report N_calls and the two-level bootstrap CI of P.
+  - Level 1 (ledger): resample the measured call set with replacement and
+    recompute each resample's realized total coin outcome.
+    Call-set resamples B: OPERATOR-SIGN: ____ (propose 1,000).
+  - Level 1 block rule: if any two measured calls overlap in time, the call
+    resample must be a moving-block resample over calls ordered by entry_ts.
+    Call-block length: OPERATOR-SIGN: ____ calls (propose 3), or the literal
+    n/a asserting the calls do not overlap. The harness refuses an i.i.d. call
+    resample when it detects overlap, so n/a is a checkable claim about the
+    ledger, not a formality.
+  - Level 2 (null): place each resampled realized total against the same null
+    distribution, giving one percentile per resample.
+  - CI of P = the 5th–95th percentile spread of those B percentiles.
+  - If the 90% CI of P spans more than 40 percentile points, verdict is capped
+    at GRAY regardless of point estimate. This cap is mechanical, not judgment.
+  - Superseded (A2): the original instrument re-drew batches from the NULL
+    only. At N_paths = 10,000 that CI collapses to a few percentile points and
+    the 40-point cap can essentially never fire — a check that cannot fail is
+    decorative. The cap's intent is to catch ledger thinness, so the instrument
+    must resample the calls. On a single-digit ledger this CI is wide and the
+    cap binds; that is the correct behaviour, not a nuisance.
 
 ---
 
@@ -186,6 +203,8 @@ Every asserted artifact in the report must be verified to exist at write time
 - [ ] Stack fraction rule
 - [ ] Rolling window length + step
 - [ ] Rolling sub-window call floor (N_min)
+- [ ] Call-set resamples B
+- [ ] Call-block length (or n/a, asserting calls do not overlap)
 - [ ] Verdict cut lines (three values)
 - [ ] Signature line: signed by Aleksandr, date, commit hash
 
@@ -204,3 +223,11 @@ log closes. One amendment, one commit.
   dependence matters; sub-window-own D degenerates on one or two calls. Signed
   resolution: sub-window-own D with an N_min floor, sub-windows below it
   rendered UNMEASURED and logged.
+
+- **A2 — two-level CI replaces the null-only CI (§5, §8).** As drafted, §5
+  re-drew CI batches from the null distribution alone, so at N_paths = 10,000
+  the CI collapsed to a few percentile points and the 40-point forced-GRAY cap
+  could not fire against any realistic ledger. The cap was decorative: green by
+  construction. The cap exists to catch ledger thinness, so the CI now
+  resamples the call set (moving-block when calls overlap in time) and places
+  each resampled realized total against the same null.

@@ -8,6 +8,7 @@ gate is not merely a permanent 'no'.
 from __future__ import annotations
 
 import json
+import random
 import sys
 import tempfile
 import unittest
@@ -24,6 +25,13 @@ from inputs import (  # noqa: E402
     load_funding,
     load_ledger,
     load_schedule,
+)
+from measure import (  # noqa: E402
+    calls_overlap,
+    percentile_of_sorted,
+    quantile,
+    require_admissible_call_resample,
+    resample_call_totals,
 )
 from null_model import NullRefusal, build_duration_source, build_stack_sampler  # noqa: E402
 from path_sim import liquidation_price, simulate_trade  # noqa: E402
@@ -59,6 +67,8 @@ def signed_text() -> str:
         ),
         ("OPERATOR-SIGN: ________ candles", "168 candles"),
         ("Sub-window floor N_min: OPERATOR-SIGN: ____ calls", "Sub-window floor N_min: 3 calls"),
+        ("Call-set resamples B: OPERATOR-SIGN: ____", "Call-set resamples B: 1,000"),
+        ("Call-block length: OPERATOR-SIGN: ____ calls", "Call-block length: 3 calls"),
         ("Stack fraction per trade: OPERATOR-SIGN: ________", "Stack fraction per trade: 0.1"),
         (
             "length OPERATOR-SIGN: ________, step OPERATOR-SIGN: ________,",
@@ -98,6 +108,8 @@ class TestPreregGate(unittest.TestCase):
             self.assertEqual(values["product"], "perp")
             self.assertEqual(values["block_length_candles"], 168)
             self.assertEqual(values["subwindow_call_floor"], 3)
+            self.assertEqual(values["ci_resamples"], 1000)
+            self.assertEqual(values["call_block_length"], 3)
             self.assertEqual((values["dead_cut"], values["clears_cut"]), (40.0, 60.0))
 
     def test_status_line_alone_blocks(self):
@@ -357,18 +369,71 @@ class TestNullConstructionRules(unittest.TestCase):
         self.assertTrue(notes)
 
     def test_unreadable_stack_rule_refuses(self):
-        import random
-
         with self.assertRaises(NullRefusal):
             build_stack_sampler(FakeLedger([FakeCall(HOUR)]), "whatever feels right", random.Random(0))
 
     def test_realized_sizing_rule_needs_realized_sizes(self):
-        import random
-
         ledger = FakeLedger([FakeCall(HOUR, None), FakeCall(HOUR, 0.2)])
         with self.assertRaises(NullRefusal) as ctx:
             build_stack_sampler(ledger, "match the direction calls' realized sizing", random.Random(0))
         self.assertIn("absent size is not 1.0", str(ctx.exception))
+
+
+class CallStub:
+    def __init__(self, entry_ts, exit_ts, coin_result):
+        self.entry_ts = entry_ts
+        self.exit_ts = exit_ts
+        self.coin_result = coin_result
+
+
+class TestTwoLevelCI(unittest.TestCase):
+    """§5 (A2): the CI must be able to see ledger thinness, and to stay quiet."""
+
+    NULL = [x / 100.0 for x in range(-500, 501)]
+
+    def ci_of(self, coin_results, resamples=500, block=None, seed=1):
+        rng = random.Random(seed)
+        calls = [CallStub(i * 100, i * 100 + 50, r) for i, r in enumerate(coin_results)]
+        ordered = sorted(self.NULL)
+        totals = resample_call_totals(calls, resamples, block, rng)
+        ps = [percentile_of_sorted(t, ordered) for t in totals]
+        return quantile(ps, 0.05), quantile(ps, 0.95)
+
+    def test_thin_ledger_widens_the_ci_until_the_cap_binds(self):
+        low, high = self.ci_of([-2.0, -0.1, 0.15, 2.2])
+        self.assertGreater(high - low, 40.0)
+        ruling = rule((low + high) / 2, low, high, [50.0], 40, 60, SCOPE)
+        self.assertEqual(ruling.verdict, GRAY)
+        self.assertIn("forced GRAY", ruling.condition)
+
+    def test_a_thick_consistent_ledger_leaves_the_cap_quiet(self):
+        low, high = self.ci_of([0.001 + (i % 5) * 0.0002 for i in range(300)])
+        self.assertLess(high - low, 40.0)
+
+    def test_full_length_block_resample_is_degenerate(self):
+        results = [0.1, -0.2, 0.3, -0.4]
+        rng = random.Random(0)
+        calls = [CallStub(i * 100, i * 100 + 50, r) for i, r in enumerate(results)]
+        totals = resample_call_totals(calls, 25, len(results), rng)
+        self.assertEqual(set(round(t, 9) for t in totals), {round(sum(results), 9)})
+
+    def test_na_call_block_is_refused_when_calls_overlap(self):
+        overlapping = [CallStub(0, 15, 0.0), CallStub(10, 20, 0.0)]
+        with self.assertRaises(NullRefusal) as ctx:
+            require_admissible_call_resample("aggregate", overlapping, None)
+        self.assertIn("inadmissible", str(ctx.exception))
+        self.assertTrue(require_admissible_call_resample("aggregate", overlapping, 3))
+        self.assertFalse(
+            require_admissible_call_resample("aggregate", [CallStub(0, 10, 0.0)], None)
+        )
+
+    def test_overlapping_calls_are_detected(self):
+        self.assertFalse(calls_overlap([CallStub(0, 10, 0.0), CallStub(10, 20, 0.0)]))
+        self.assertTrue(calls_overlap([CallStub(0, 15, 0.0), CallStub(10, 20, 0.0)]))
+
+    def test_call_block_length_parses_both_forms(self):
+        self.assertIsNone(prereg_gate._call_block_length("n/a"))
+        self.assertEqual(prereg_gate._call_block_length("3 calls"), 3)
 
 
 class TestVerdictMap(unittest.TestCase):
