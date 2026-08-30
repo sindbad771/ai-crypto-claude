@@ -24,7 +24,21 @@ Pure standard library — no numpy, no pandas, no network.
 | `measure.py` | §5 | 10,000 paths per window, P by percentile of the realized total inside the null, two-level bootstrap CI (level 1 resamples the calls, level 2 places each resampled total against the same null), rolling sub-windows at the signed length and step. |
 | `verdict.py` | §6 | The frozen three-valued map. Forced-GRAY caps (CI width > 40 pts; rolling P straddling both cut lines) are tested before the point estimate and cannot be overridden. A DEAD ruling carries the §0 scope statement verbatim. |
 | `report.py` | §7 | The seven sections in order. Each asserted artifact is checked to exist as its field is written, the liquidation counts are consumed rather than merely produced, and an existing report is never overwritten. |
+| `validate_inputs.py` | §2 | Pre-flight check on candidate input files: same loaders, no measurement. |
 | `run.py` | — | Entrypoint. With the prereg unsigned, nothing below the gate is reachable. |
+
+## What is still missing
+
+[`DATA-REQUEST.md`](DATA-REQUEST.md) lists the four data artifacts and the
+thirteen values to sign, with formats and acceptance rules. Check candidate
+files before handing them over:
+
+```bash
+python3 harness/validate_inputs.py --ledger … --candles … --funding … \
+  --schedule … --window-start … --window-end … --venue … --product …
+```
+
+That runs the §2 loaders and nothing else — no null, no path, no verdict.
 
 ## Running it, once the prereg is signed
 
@@ -48,7 +62,7 @@ report cannot cite a ledger the ruling did not name.
 cd harness && python3 -m unittest discover -s tests -t .
 ```
 
-49 tests. Each drives one gate into its refusal — a check that cannot fail is
+51 tests. Each drives one gate into its refusal — a check that cannot fail is
 decorative. The signing tests also drive the gate into its pass state, so it is
 not merely a permanent "no". `tests/test_pipeline_smoke.py` runs §3–§7 end to
 end on **fabricated** prices, funding and calls; it tests the machinery, never

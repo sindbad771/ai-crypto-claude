@@ -19,6 +19,7 @@ REPO = HARNESS.parent
 sys.path.insert(0, str(HARNESS))
 
 import prereg_gate  # noqa: E402
+import validate_inputs  # noqa: E402
 from inputs import (  # noqa: E402
     InputRefusal,
     load_candles,
@@ -492,6 +493,44 @@ class TestReportContract(unittest.TestCase):
             with self.assertRaises(ReportRefusal) as ctx:
                 write_report(Path(tmp) / "r.md", "scope statement only\n")
             self.assertIn("dead producer", str(ctx.exception))
+
+
+class TestInputValidator(unittest.TestCase):
+    """The pre-flight check refuses missing artifacts and passes real ones."""
+
+    def test_nothing_supplied_refuses_all_four(self):
+        self.assertEqual(validate_inputs.main([]), 1)
+
+    def test_readable_artifacts_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candles = write_candles(root / "c.csv", 0, 200)
+            funding = root / "f.csv"
+            funding.write_text(
+                "\n".join(["ts,funding_rate"] + ["%d,0.0001" % (i * 28800) for i in range(0, 25)]),
+                encoding="utf-8",
+            )
+            schedule = write_schedule(root / "s.json")
+            ledger = root / "l.csv"
+            ledger.write_text(
+                "entry_ts,exit_ts,side,entry_px,exit_px,fees,funding,coin_result,stack_fraction\n"
+                "0,36000,long,40000,41000,0.0004,0.00005,0.02,0.1\n"
+                "72000,108000,short,41000,40000,0.0004,0.00005,0.01,0.1\n",
+                encoding="utf-8",
+            )
+            code = validate_inputs.main(
+                [
+                    "--ledger", str(ledger),
+                    "--candles", str(candles),
+                    "--funding", str(funding),
+                    "--schedule", str(schedule),
+                    "--window-start", "0",
+                    "--window-end", str(190 * HOUR),
+                    "--venue", "Binance",
+                    "--product", "perp",
+                ]
+            )
+            self.assertEqual(code, 0)
 
 
 if __name__ == "__main__":
